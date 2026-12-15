@@ -13,7 +13,7 @@ return {
     name        = "LegendaryOS",
     tagline     = "Dystrybucja Linuxa stworzona przez społeczność.",
     website     = env("LOS_WEBSITE",  "https://example.com"),
-    github      = env("LOS_GITHUB",   "https://github.com/LegendaryOS"),
+    github      = env("LOS_GITHUB",   "https://github.com/LegendaryOS-Linux-System"),
     docs        = env("LOS_DOCS",     "https://example.com/docs"),
     download    = env("LOS_DOWNLOAD", "https://example.com/download"),
     color       = 0x7B2FF7, -- kolor embedów
