@@ -386,7 +386,8 @@ commands.clear = {
     end
     n = math.floor(n)
     -- +1, bo usuwamy też samą komendę
-    local msgs = message.channel:getMessages(n + 1)
+    -- Discord pozwala pobrać maksymalnie 100 wiadomości naraz
+    local msgs = message.channel:getMessages(math.min(n + 1, 100))
     local ok, err = message.channel:bulkDelete(msgs)
     if not ok then
       return reply(message, "❌ Nie udało się (wiadomości starsze niż 14 dni nie mogą być usunięte hurtowo): " .. tostring(err))
