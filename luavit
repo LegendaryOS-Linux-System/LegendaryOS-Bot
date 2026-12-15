@@ -1,0 +1,47 @@
+#!/bin/sh
+# Launcher "luvit" – używany przez panele hostingowe (np. Wispbyte), które
+# uruchamiają bota poleceniem:  ./luvit ${LUA_FILE}
+#
+# Jeśli prawdziwy Luvit/Lit/Luvi nie jest jeszcze zainstalowany, ten skrypt
+# pobiera go automatycznie do katalogu .luvit/, instaluje Discordię do deps/
+# i dopiero potem uruchamia bota. Kolejne starty są szybkie.
+
+cd "$(dirname "$0")" || exit 1
+ROOT="$(pwd)"
+BIN="$ROOT/.luvit"
+GET_LIT_URL="https://raw.githubusercontent.com/luvit/lit/master/get-lit.sh"
+
+download() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$1" -o "$2"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q "$1" -O "$2"
+  else
+    echo "[luvit] Brak curl i wget – nie można pobrać Luvita." >&2
+    return 1
+  fi
+}
+
+if [ ! -x "$BIN/luvit" ] || [ ! -x "$BIN/lit" ]; then
+  echo "[luvit] Pierwsze uruchomienie – instaluję Luvit, Lit i Luvi (chwilę potrwa)..."
+  rm -rf "$BIN"
+  mkdir -p "$BIN" || exit 1
+  cd "$BIN" || exit 1
+  if ! download "$GET_LIT_URL" get-lit.sh || ! sh get-lit.sh; then
+    echo "[luvit] BŁĄD: instalacja Luvita nie powiodła się (sprawdź dostęp do github.com i lit.luvit.io)." >&2
+    cd "$ROOT" && rm -rf "$BIN"
+    exit 1
+  fi
+  rm -f get-lit.sh
+  cd "$ROOT" || exit 1
+fi
+
+if [ ! -d "$ROOT/deps/discordia" ]; then
+  echo "[luvit] Instaluję zależności (discordia)..."
+  "$BIN/lit" install SinisterRectus/discordia || {
+    echo "[luvit] BŁĄD: nie udało się zainstalować discordia." >&2
+    exit 1
+  }
+fi
+
+exec "$BIN/luvit" "$@"
