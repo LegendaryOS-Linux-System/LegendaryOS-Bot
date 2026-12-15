@@ -28,6 +28,15 @@ Bot Discord dla serwera dystrybucji Linuxa **LegendaryOS**, napisany w **Lua**
    luvit main.lua
    ```
 
+### Hosting (Wispbyte / Pterodactyl)
+
+Panele takie jak Wispbyte uruchamiają bota poleceniem `./luvit ${LUA_FILE}`
+(ustaw `LUA_FILE=main.lua`). W repozytorium jest skrypt `luvit`, który przy
+pierwszym starcie sam pobiera Luvit/Lit/Luvi do `.luvit/` oraz instaluje
+Discordię do `deps/`. Nie trzeba nic instalować ręcznie – wgraj wszystkie pliki
+i ustaw zmienną `DISCORD_TOKEN` w panelu. Jeśli panel zgubi bit wykonywalny
+pliku `luvit`, zmień komendę startową na `sh luvit main.lua`.
+
 Zaproś bota z uprawnieniami: *Manage Roles, Kick Members, Ban Members,
 Manage Messages, Send Messages, Embed Links, Read Message History*.
 Rola bota musi być **wyżej** niż rola nadawana jako autorole i role osób, które ma moderować.
