@@ -1,0 +1,153 @@
+⬡ REGULAMIN SERWERA / SERVER RULES
+LegendaryOS Community Discord
+Witaj w społeczności LegendaryOS
+Welcome to the LegendaryOS community
+
+---
+🇵🇱 POLSKI
+§ 1 — Podstawowe zasady
+1.1 Szanuj innych
+Traktuj wszystkich z szacunkiem. Nie ma miejsca na hejt, rasizm, seksizm, homofobię ani żaden inny rodzaj dyskryminacji. Krytykuj pomysły, nie ludzi.
+
+1.2 Bądź pomocny
+To jest społeczność wsparcia. Jeśli ktoś ma problem — postaraj się pomóc albo po prostu nie przeszkadzaj. Nikt nie rodzi się z wiedzą o Linuksie.
+
+1.3 Żadnego spamu
+Nie zaśmiecaj kanałów — nie flooduj wiadomościami, nie wysyłaj tego samego pytania w kilku kanałach jednocześnie, nie taguj @everyone / @here bez powodu.
+
+1.4 Trzymaj się tematów kanałów
+Każdy kanał ma swój cel — czytaj opis przed pisaniem. Pytania o błędy idą do odpowiedniego kanału błędów, propozycje do propozycji itd.
+
+1.5 Bez NSFW i nielegalnych treści
+Zero treści dla dorosłych, żadnych linków do pirackiego oprogramowania, malware, cracków itp. Złamanie tego = ban bez ostrzeżenia.
+
+1.6 Bez samopromocji
+Nie reklamuj tu innych serwerów, projektów ani swoich stron bez zgody administracji. Wyjątek: projekty powiązane z LegendaryOS.
+
+---
+
+§ 2 — Zasady zgłaszania problemów
+2.1 Zanim zapiszesz pytanie
+Przeszukaj serwer i GitHub — może ktoś już miał ten sam problem. Oszczędzisz swój i nasz czas.
+
+2.2 Jak zgłaszać błędy
+Podaj:
+Wersję LegendaryOS
+Co zrobiłeś krok po kroku
+Co się stało (logi, screenshoty mile widziane)
+Sprzęt (GPU, CPU) jeśli dotyczy
+
+Pytania w stylu "nie działa, pomocy" bez żadnych szczegółów będą ignorowane.
+
+2.3 Propozycje
+Propozycje dotyczące LegendaryOS zgłaszaj w odpowiednim kanale. Opisz po co i dlaczego — nie tylko co chcesz dodać.
+
+---
+§ 3 — Moderacja
+3.1 Ostrzeżenia
+Za pierwsze naruszenie zazwyczaj dostaniesz ostrzeżenie. Przy poważnych naruszeniach (NSFW, groźby, spam) — od razu ban.
+
+3.2 System kar
+1× ostrzeżenie → upomnienie
+2× ostrzeżenie → timeout (24h)
+3× ostrzeżenie → kick
+Dalsze naruszenia → ban
+
+3.3 Decyzje moderacji
+Decyzje moderatorów są ostateczne. Jeśli uważasz że dostałeś niesłuszny ban — napisz na DM do admina spokojnie i kulturalnie.
+
+3.4 Zgłaszanie naruszeń
+Widzisz coś nieprawidłowego? Użyj funkcji zgłaszania Discorda lub napisz do moderatora. Nie rób samosądu.
+
+---
+
+§ 4 — Język
+Piszemy głównie po polsku i angielsku. Inne języki są OK w prywatnych rozmowach, ale w kanałach publicznych trzymaj się PL lub EN — żeby wszyscy rozumieli.
+
+---
+
+§ 5 — Dane osobowe i prywatność
+Nie udostępniaj cudzych danych osobowych bez zgody. Nie wklejaj prywatnych rozmów bez wiedzy rozmówcy. Szanuj prywatność innych członków.
+
+---
+
+§ 6 — Akceptacja regulaminu
+Przebywanie na serwerze oznacza akceptację regulaminu. Nieznajomość zasad nie zwalnia z odpowiedzialności. Regulamin może być aktualizowany — śledź kanał ogłoszeń.
+
+---
+---
+🇬🇧 ENGLISH
+§ 1 — Basic Rules
+1.1 Respect others
+Treat everyone with respect. There's no place for hate, racism, sexism, homophobia or any other form of discrimination. Criticize ideas, not people.
+
+1.2 Be helpful
+This is a support community. If someone has a problem — try to help or just stay out of the way. Nobody is born knowing Linux.
+
+1.3 No spam
+Don't flood channels — don't send the same question to multiple channels at once, don't ping @everyone / @here for no reason.
+
+1.4 Stay on topic
+Each channel has a purpose — read the description before posting. Bug reports go to the bug channel, suggestions to suggestions, etc.
+
+1.5 No NSFW or illegal content
+Zero adult content, no links to pirated software, malware, cracks, etc. Breaking this = instant ban, no warning.
+
+1.6 No self-promotion
+Don't advertise other servers, projects or your own pages without admin permission. Exception: projects directly related to LegendaryOS.
+
+---
+
+§ 2 — Reporting Issues
+2.1 Before you ask
+Search the server and GitHub first — someone may have already had the same problem. It saves your time and ours.
+
+2.2 How to report bugs
+Please include:
+LegendaryOS version
+What you did step by step
+What happened (logs, screenshots welcome)
+Hardware (GPU, CPU) if relevant
+
+Questions like "it doesn't work, help" with no details will be ignored.
+
+2.3 Suggestions
+Post LegendaryOS suggestions in the dedicated channel. Explain why and what for — not just what you want added.
+
+---
+§ 3 — Moderation
+3.1 Warnings
+First offences usually get a warning. Serious violations (NSFW, threats, spam) — immediate ban.
+
+3.2 Penalty system
+1× warning → verbal warning
+2× warning → timeout (24h)
+3× warning → kick
+Further violations → ban
+
+3.3 Moderation decisions
+Mod decisions are final. If you think you were banned unfairly — DM an admin calmly and respectfully.
+
+3.4 Reporting violations
+See something wrong? Use Discord's report function or message a moderator. Don't take matters into your own hands.
+
+---
+
+§ 4 — Language
+We primarily communicate in Polish and English. Other languages are fine in DMs, but in public channels please stick to PL or EN so everyone can follow along.
+
+---
+
+§ 5 — Privacy
+Don't share other people's personal data without consent. Don't paste private conversations without the other person's knowledge. Respect members' privacy.
+
+---
+
+§ 6 — Acceptance
+Being on this server means you accept these rules. Not knowing the rules doesn't exempt you from them. Rules may be updated — keep an eye on the announcements channel.
+
+---
+
+⬡ LegendaryOS — Build. Game. Create.
+GitHub: github.com/LegendaryOS-Linux-System
+Website: legendaryos-linux-system.github.io/website/
