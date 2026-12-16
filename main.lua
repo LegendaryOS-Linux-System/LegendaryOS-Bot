@@ -1,6 +1,6 @@
 local fs = require("fs")
-local json = require("json")
 local uv = require("uv")
+local timer = require("timer")
 
 ---------------------------------------------------------------------------
 -- 1. Wczytanie pliku .env (opcjonalne) – przed załadowaniem config.lua
@@ -21,9 +21,12 @@ end
 loadDotEnv(".env")
 
 local config = require("./config")
+local store  = require("./lib/store")
+local setup  = require("./lib/setup")
 
 local discordia = require("discordia")
 local enums = discordia.enums
+local perm = enums.permission
 
 local token = os.getenv("DISCORD_TOKEN")
 if not token or token == "" then
@@ -31,12 +34,15 @@ if not token or token == "" then
   os.exit(1)
 end
 
--- Intenty: guilds(1) + guildMembers(2) + guildMessages(512) + messageContent(32768)
+-- Intenty: guilds(1) + guildMembers(2) + guildModeration(4) + guildMessages(512)
+--          + guildMessageReactions(1024) + messageContent(32768)
 -- UWAGA: "Server Members Intent" oraz "Message Content Intent" trzeba włączyć
 -- w Discord Developer Portal -> Bot -> Privileged Gateway Intents.
 local client = discordia.Client({
-  gatewayIntents = 1 + 2 + 512 + 32768,
+  gatewayIntents = 1 + 2 + 4 + 512 + 1024 + 32768,
 })
+
+setup.init(client, config)
 
 local startTime = os.time()
 local prefix = config.prefix
@@ -74,41 +80,48 @@ local function formatDuration(seconds)
   return string.format("%dd %dh %dm %ds", d, h, m, s)
 end
 
-local function logToChannel(guild, e)
-  local id = config.channels.logs
-  if not id or not guild then return end
-  local ch = guild:getChannel(id)
-  if ch then ch:send({ embed = e }) end
-end
+-- Logi ważniejsze trafiają do kanału mod-only w kategorii Admin-Only
+local function logMod(guild, e) setup.log(guild, e) end
 
 -- Czy autor może używać komend moderacyjnych?
-local function isMod(member, perm)
+local function isMod(member, p)
   if not member then return false end
-  if member:hasPermission(enums.permission.administrator) then return true end
-  if member:hasPermission(perm) then return true end
+  if member:hasPermission(perm.administrator) then return true end
+  if member:hasPermission(p) then return true end
   local role = config.roles.moderator
   if role and member:hasRole(role) then return true end
   return false
+end
+
+local function isAdmin(member)
+  if not member then return false end
+  return member:hasPermission(perm.administrator) or member:hasPermission(perm.manageGuild)
+end
+
+-- Akcje wykonane przez bota (żeby nie dublować logów ze zdarzeń Discorda)
+local recent = {}
+local function markRecent(kind, guildId, userId) recent[kind .. ":" .. guildId .. ":" .. userId] = os.time() end
+local function wasRecent(kind, guildId, userId)
+  local t = recent[kind .. ":" .. guildId .. ":" .. userId]
+  return t ~= nil and os.time() - t < 20
+end
+
+local function dm(user, text)
+  pcall(function() user:send(text) end)
+end
+
+local function chanMention(guild, key, fallback)
+  local ch = setup.getChannel(guild, key)
+  return ch and ("<#" .. ch.id .. ">") or fallback
 end
 
 ---------------------------------------------------------------------------
 -- 3. Ostrzeżenia (warns.json)
 ---------------------------------------------------------------------------
 local WARN_FILE = "warns.json"
-local warns = {}
+local warns = store.load(WARN_FILE)
 
-do
-  local ok, data = pcall(fs.readFileSync, WARN_FILE)
-  if ok and data then
-    local ok2, decoded = pcall(json.decode, data)
-    if ok2 and type(decoded) == "table" then warns = decoded end
-  end
-end
-
-local function saveWarns()
-  local ok, encoded = pcall(json.encode, warns)
-  if ok then fs.writeFileSync(WARN_FILE, encoded) end
-end
+local function saveWarns() store.save(WARN_FILE, warns) end
 
 local function getWarns(guildId, userId)
   warns[guildId] = warns[guildId] or {}
@@ -122,12 +135,11 @@ end
 local commands = {}
 
 commands.help = {
-  desc = "Lista komend",
   run = function(message)
-    local e = embed(config.distro.name .. " – pomoc",
-      "Prefiks komend: `" .. prefix .. "`")
+    local e = embed(config.distro.name .. " – pomoc / help",
+      "Prefiks komend / prefix: `" .. prefix .. "`")
     e.fields = {
-      { name = "Ogólne", inline = false, value = table.concat({
+      { name = "Ogólne / General", inline = false, value = table.concat({
         "`help` – ta lista",
         "`info` – informacje o dystrybucji",
         "`links` – ważne linki",
@@ -141,11 +153,15 @@ commands.help = {
       }, "\n") },
       { name = "Moderacja", inline = false, value = table.concat({
         "`kick @osoba [powód]`",
-        "`ban @osoba [powód]`",
-        "`warn @osoba [powód]`",
-        "`warns @osoba` – lista ostrzeżeń",
-        "`clearwarns @osoba`",
+        "`ban @osoba [powód]` / `unban <ID> [powód]`",
+        "`warn @osoba [powód]` – ostrzeżenie + automatyczna kara (§ 3.2)",
+        "`warns @osoba` / `clearwarns @osoba`",
+        "`timeout @osoba <minuty> [powód]` / `untimeout @osoba`",
         "`clear <1-100>` – usuwa wiadomości",
+      }, "\n") },
+      { name = "Administracja", inline = false, value = table.concat({
+        "`setup` – tworzy brakujące kanały/rolę i wysyła regulamin + weryfikację",
+        "`setup force` / `postrules` – wysyła regulamin od nowa",
       }, "\n") },
     }
     reply(message, e)
@@ -180,17 +196,16 @@ commands.links = {
 commands.download = {
   run = function(message)
     reply(message, embed("Pobierz " .. config.distro.name,
-      "Najnowszy obraz systemu znajdziesz tutaj:\n" .. config.distro.download))
+      "Najnowszy obraz systemu znajdziesz tutaj / Get the latest image here:\n" .. config.distro.download))
   end,
 }
 
 commands.rules = {
   run = function(message)
-    local lines = {}
-    for i, rule in ipairs(config.rules) do
-      lines[#lines + 1] = string.format("**%d.** %s", i, rule)
-    end
-    reply(message, embed("Regulamin serwera " .. config.distro.name, table.concat(lines, "\n")))
+    local g = message.guild
+    reply(message, embed("📜 Regulamin / Rules",
+      "🇵🇱 Pełny regulamin znajdziesz na kanale " .. chanMention(g, "rules", "#regulamin") .. ".\n"
+      .. "🇬🇧 The full rules are in " .. chanMention(g, "rules", "#regulamin") .. "."))
   end,
 }
 
@@ -244,19 +259,23 @@ commands.userinfo = {
     if not member then return reply(message, "Nie znaleziono użytkownika.") end
     local e = embed(member.tag)
     e.thumbnail = { url = member.user:getAvatarURL() }
+    local verified = setup.getVerifiedRole(message.guild)
     e.fields = {
       { name = "ID", value = member.id, inline = true },
       { name = "Konto od", value = discordia.Date.fromSnowflake(member.id):toISO("T", "Z"):sub(1, 10), inline = true },
       { name = "Na serwerze od", value = (member.joinedAt or "?"):sub(1, 10), inline = true },
       { name = "Ostrzeżenia", value = tostring(#getWarns(message.guild.id, member.id)), inline = true },
+      { name = "Zweryfikowany", value = (verified and member:hasRole(verified.id)) and "tak" or "nie", inline = true },
     }
     reply(message, e)
   end,
 }
 
 -- Wspólna część komend moderacyjnych: sprawdza uprawnienia i cel.
-local function modTarget(message, args, perm)
-  if not isMod(message.member, perm) then
+-- reasonFrom = indeks argumentu, od którego zaczyna się powód (domyślnie 2).
+local function modTarget(message, args, p, reasonFrom)
+  reasonFrom = reasonFrom or 2
+  if not isMod(message.member, p) then
     reply(message, "⛔ Nie masz uprawnień do tej komendy.")
     return nil
   end
@@ -282,45 +301,126 @@ local function modTarget(message, args, perm)
     reply(message, "Nie możesz ruszyć właściciela serwera.")
     return nil
   end
-  local reason = #args > 1 and table.concat(args, " ", 2) or "Brak powodu"
+  local reason = #args >= reasonFrom and table.concat(args, " ", reasonFrom) or "Brak powodu"
   return target, reason
+end
+
+local function modEmbed(title, text, color, reason, message)
+  local e = embed(title, text, color)
+  e.fields = {
+    { name = "Powód / Reason", value = reason },
+    { name = "Moderator", value = message.author.tag },
+  }
+  return e
 end
 
 commands.kick = {
   run = function(message, args)
-    local target, reason = modTarget(message, args, enums.permission.kickMembers)
+    local target, reason = modTarget(message, args, perm.kickMembers)
     if not target then return end
+    dm(target.user, "Zostałeś wyrzucony z serwera / You were kicked from **" .. message.guild.name .. "**.\nPowód / Reason: " .. reason)
+    markRecent("leave", message.guild.id, target.id)
     local ok, err = target:kick(reason)
     if not ok then return reply(message, "❌ Nie udało się: " .. tostring(err)) end
-    local e = embed("👢 Kick", target.tag .. " został wyrzucony.", 0xE67E22)
-    e.fields = {
-      { name = "Powód", value = reason },
-      { name = "Moderator", value = message.author.tag },
-    }
+    local e = modEmbed("👢 Kick", target.tag .. " został wyrzucony.", 0xE67E22, reason, message)
     reply(message, e)
-    logToChannel(message.guild, e)
+    logMod(message.guild, e)
   end,
 }
 
 commands.ban = {
   run = function(message, args)
-    local target, reason = modTarget(message, args, enums.permission.banMembers)
+    local target, reason = modTarget(message, args, perm.banMembers)
     if not target then return end
+    dm(target.user, "Zostałeś zbanowany na serwerze / You were banned from **" .. message.guild.name .. "**.\nPowód / Reason: " .. reason)
+    markRecent("ban", message.guild.id, target.id)
+    markRecent("leave", message.guild.id, target.id)
     local ok, err = target:ban(reason, 0)
     if not ok then return reply(message, "❌ Nie udało się: " .. tostring(err)) end
-    local e = embed("🔨 Ban", target.tag .. " został zbanowany.", 0xE74C3C)
-    e.fields = {
-      { name = "Powód", value = reason },
-      { name = "Moderator", value = message.author.tag },
-    }
+    local e = modEmbed("🔨 Ban", target.tag .. " został zbanowany.", 0xE74C3C, reason, message)
     reply(message, e)
-    logToChannel(message.guild, e)
+    logMod(message.guild, e)
   end,
 }
 
+commands.unban = {
+  run = function(message, args)
+    if not isMod(message.member, perm.banMembers) then
+      return reply(message, "⛔ Nie masz uprawnień do tej komendy.")
+    end
+    local id = parseUserId(args[1])
+    if not id then return reply(message, "Podaj ID użytkownika: `" .. prefix .. "unban <ID> [powód]`") end
+    local reason = #args >= 2 and table.concat(args, " ", 2) or "Brak powodu"
+    markRecent("unban", message.guild.id, id)
+    local ok, err = message.guild:unbanUser(id, reason)
+    if not ok then return reply(message, "❌ Nie udało się: " .. tostring(err)) end
+    local e = modEmbed("♻️ Unban", "<@" .. id .. "> (`" .. id .. "`) został odbanowany.", 0x2ECC71, reason, message)
+    reply(message, e)
+    logMod(message.guild, e)
+  end,
+}
+
+commands.timeout = {
+  run = function(message, args)
+    local target, reason = modTarget(message, args, perm.kickMembers, 3)
+    if not target then return end
+    local minutes = tonumber(args[2])
+    if not minutes or minutes < 1 or minutes > 40320 then
+      return reply(message, "Podaj czas w minutach (1–40320): `" .. prefix .. "timeout @osoba <minuty> [powód]`")
+    end
+    minutes = math.floor(minutes)
+    local ok, err = target:timeoutFor(minutes * 60)
+    if not ok then return reply(message, "❌ Nie udało się: " .. tostring(err)) end
+    local e = modEmbed("🔇 Timeout", target.tag .. " – timeout na **" .. minutes .. " min**.", 0xE67E22, reason, message)
+    reply(message, e)
+    logMod(message.guild, e)
+    dm(target.user, "Otrzymałeś timeout (" .. minutes .. " min) na serwerze **" .. message.guild.name .. "**.\nPowód / Reason: " .. reason)
+  end,
+}
+
+commands.untimeout = {
+  run = function(message, args)
+    local target = modTarget(message, args, perm.kickMembers)
+    if not target then return end
+    local ok, err = target:removeTimeout()
+    if not ok then return reply(message, "❌ Nie udało się: " .. tostring(err)) end
+    local e = modEmbed("🔊 Koniec timeoutu", target.tag .. " – timeout zdjęty.", 0x2ECC71, "—", message)
+    reply(message, e)
+    logMod(message.guild, e)
+  end,
+}
+
+-- Automatyczne kary wg regulaminu § 3.2. Zwraca opis wykonanej kary.
+local function autoPunish(message, target, count, reason)
+  local ap = config.autoPunish
+  if not ap.enabled then return nil end
+  local guild = message.guild
+
+  if count <= 1 then
+    return "upomnienie / verbal warning"
+  elseif count == 2 then
+    local ok, err = target:timeoutFor(ap.timeoutSeconds)
+    if ok then return "timeout (24h)" end
+    return "❌ timeout nieudany: " .. tostring(err)
+  elseif count == 3 then
+    dm(target.user, "Przekroczyłeś limit ostrzeżeń na serwerze / Warn limit reached on **" .. guild.name .. "** – kick.\nPowód / Reason: " .. reason)
+    markRecent("leave", guild.id, target.id)
+    local ok, err = target:kick("3 ostrzeżenia / 3 warnings: " .. reason)
+    if ok then return "kick" end
+    return "❌ kick nieudany: " .. tostring(err)
+  else
+    dm(target.user, "Przekroczyłeś limit ostrzeżeń na serwerze / Warn limit exceeded on **" .. guild.name .. "** – ban.\nPowód / Reason: " .. reason)
+    markRecent("ban", guild.id, target.id)
+    markRecent("leave", guild.id, target.id)
+    local ok, err = target:ban("Kolejne naruszenia / further violations: " .. reason, 0)
+    if ok then return "ban" end
+    return "❌ ban nieudany: " .. tostring(err)
+  end
+end
+
 commands.warn = {
   run = function(message, args)
-    local target, reason = modTarget(message, args, enums.permission.kickMembers)
+    local target, reason = modTarget(message, args, perm.kickMembers)
     if not target then return end
     local list = getWarns(message.guild.id, target.id)
     list[#list + 1] = {
@@ -329,23 +429,24 @@ commands.warn = {
       time = os.time(),
     }
     saveWarns()
-    local e = embed("⚠️ Ostrzeżenie", target.tag .. " otrzymał ostrzeżenie (łącznie: " .. #list .. ").", 0xF1C40F)
-    e.fields = {
-      { name = "Powód", value = reason },
-      { name = "Moderator", value = message.author.tag },
-    }
+    local count = #list
+
+    -- DM przed ewentualną karą (po kicku/banie nie da się już napisać)
+    dm(target.user, "Otrzymałeś ostrzeżenie (" .. count .. ") na serwerze / You were warned on **" .. message.guild.name .. "**.\nPowód / Reason: " .. reason)
+
+    local e = modEmbed("⚠️ Ostrzeżenie", target.tag .. " otrzymał ostrzeżenie (łącznie: " .. count .. ").", 0xF1C40F, reason, message)
+    local punishment = autoPunish(message, target, count, reason)
+    if punishment then
+      e.fields[#e.fields + 1] = { name = "Kara (§ 3.2)", value = punishment }
+    end
     reply(message, e)
-    logToChannel(message.guild, e)
-    -- Próba wysłania DM do ostrzeżonego (może się nie udać, jeśli ma wyłączone DM)
-    pcall(function()
-      target:send("Otrzymałeś ostrzeżenie na serwerze **" .. message.guild.name .. "**.\nPowód: " .. reason)
-    end)
+    logMod(message.guild, e)
   end,
 }
 
 commands.warns = {
   run = function(message, args)
-    if not isMod(message.member, enums.permission.kickMembers) then
+    if not isMod(message.member, perm.kickMembers) then
       return reply(message, "⛔ Nie masz uprawnień do tej komendy.")
     end
     local id = parseUserId(args[1])
@@ -357,13 +458,13 @@ commands.warns = {
       lines[#lines + 1] = string.format("**%d.** %s – %s (<@%s>)",
         i, os.date("%Y-%m-%d", w.time), w.reason, tostring(w.moderator))
     end
-    reply(message, embed("Ostrzeżenia <@" .. id .. ">", table.concat(lines, "\n"), 0xF1C40F))
+    reply(message, embed("Ostrzeżenia – " .. "<@" .. id .. ">", table.concat(lines, "\n"), 0xF1C40F))
   end,
 }
 
 commands.clearwarns = {
   run = function(message, args)
-    if not isMod(message.member, enums.permission.kickMembers) then
+    if not isMod(message.member, perm.kickMembers) then
       return reply(message, "⛔ Nie masz uprawnień do tej komendy.")
     end
     local id = parseUserId(args[1])
@@ -372,12 +473,13 @@ commands.clearwarns = {
     warns[message.guild.id][id] = {}
     saveWarns()
     reply(message, "✅ Wyczyszczono ostrzeżenia.")
+    logMod(message.guild, modEmbed("🧽 Wyczyszczono ostrzeżenia", "<@" .. id .. ">", 0x95A5A6, "—", message))
   end,
 }
 
 commands.clear = {
   run = function(message, args)
-    if not isMod(message.member, enums.permission.manageMessages) then
+    if not isMod(message.member, perm.manageMessages) then
       return reply(message, "⛔ Nie masz uprawnień do tej komendy.")
     end
     local n = tonumber(args[1])
@@ -392,10 +494,38 @@ commands.clear = {
     if not ok then
       return reply(message, "❌ Nie udało się (wiadomości starsze niż 14 dni nie mogą być usunięte hurtowo): " .. tostring(err))
     end
+    logMod(message.guild, modEmbed("🧹 Clear", "Usunięto " .. n .. " wiadomości na <#" .. message.channel.id .. ">.", 0x95A5A6, "—", message))
     local notice = message.channel:send("🧹 Usunięto " .. n .. " wiadomości.")
     if notice then
-      require("timer").sleep(4000)
+      timer.sleep(4000)
       notice:delete()
+    end
+  end,
+}
+
+-- Tworzy brakujące kanały/rolę i wysyła regulamin + wiadomość weryfikacyjną
+commands.setup = {
+  run = function(message, args)
+    if not isAdmin(message.member) then
+      return reply(message, "⛔ Ta komenda jest tylko dla administratorów.")
+    end
+    local force = args[1] and args[1]:lower() == "force"
+    local report = setup.run(message.guild, { create = true, force = force })
+    local e = embed("⚙️ Setup serwera", table.concat(report, "\n"))
+    reply(message, e)
+    logMod(message.guild, modEmbed("⚙️ Setup serwera", table.concat(report, "\n"), config.distro.color, force and "force" or "—", message))
+  end,
+}
+
+commands.postrules = {
+  run = function(message)
+    if not isAdmin(message.member) then
+      return reply(message, "⛔ Ta komenda jest tylko dla administratorów.")
+    end
+    local ok, msg = setup.postRules(message.guild, true)
+    reply(message, ok and ("📜 Regulamin: " .. tostring(msg)) or ("❌ " .. tostring(msg)))
+    if ok then
+      logMod(message.guild, modEmbed("📜 Regulamin wysłany ponownie", tostring(msg), config.distro.color, "—", message))
     end
   end,
 }
@@ -403,9 +533,30 @@ commands.clear = {
 ---------------------------------------------------------------------------
 -- 5. Zdarzenia
 ---------------------------------------------------------------------------
+local function runSetupForGuild(guild, label)
+  if config.guildId and guild.id ~= config.guildId then return end
+  local ok, report = pcall(setup.run, guild, { create = config.autoSetup, force = false })
+  if not ok then
+    print("[BŁĄD] setup " .. guild.name .. ": " .. tostring(report))
+    return
+  end
+  print("[SETUP] " .. guild.name .. " (" .. label .. ")")
+  for _, line in ipairs(report) do print("   " .. line) end
+  logMod(guild, embed("🟢 Bot uruchomiony / " .. label, table.concat(report, "\n"), 0x2ECC71))
+end
+
 client:on("ready", function()
   print(string.format("[OK] Zalogowano jako %s (%s)", client.user.tag, client.user.id))
   client:setGame(config.status)
+  for guild in client.guilds:iter() do
+    runSetupForGuild(guild, "start")
+  end
+end)
+
+client:on("guildCreate", function(guild)
+  -- Bot dodany na nowy serwer (przy starcie obsługuje to zdarzenie "ready")
+  if not client.user then return end
+  runSetupForGuild(guild, "nowy serwer")
 end)
 
 client:on("messageCreate", function(message)
@@ -426,9 +577,11 @@ client:on("messageCreate", function(message)
   if not ok then
     print("[BŁĄD] komenda " .. name .. ": " .. tostring(err))
     message:reply("❌ Wystąpił błąd podczas wykonywania komendy.")
+    logMod(message.guild, embed("⚠️ Błąd komendy `" .. name .. "`", "```\n" .. tostring(err):sub(1, 1500) .. "\n```", 0xE74C3C))
   end
 end)
 
+-- Powitanie na kanale "powitalnia" + auto-rola + log
 client:on("memberJoin", function(member)
   local guild = member.guild
 
@@ -440,27 +593,123 @@ client:on("memberJoin", function(member)
   end
 
   -- Wiadomość powitalna
-  local chId = config.channels.welcome
-  if chId then
-    local ch = guild:getChannel(chId)
+  local ch = setup.getChannel(guild, "welcome")
+  if ch then
+    local mention = member.user.mentionString
+    local lines = {
+      "🇵🇱 Witaj " .. mention .. " na serwerze **" .. guild.name .. "**! 🐧",
+      "🇬🇧 Welcome " .. mention .. " to the **" .. guild.name .. "** server!",
+      "",
+      "📜 Regulamin / Rules: " .. chanMention(guild, "rules", "#regulamin"),
+    }
+    if config.verification.enabled then
+      lines[#lines + 1] = "✅ Weryfikacja / Verification: " .. chanMention(guild, "verify", "#weryfikacja")
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "Potrzebujesz pomocy? / Need help? `" .. prefix .. "faq`"
+
+    local e = embed("👋 Witaj / Welcome!", table.concat(lines, "\n"), 0x2ECC71)
+    e.thumbnail = { url = member.user:getAvatarURL() }
+    e.footer = { text = config.distro.name .. " — członek / member #" .. tostring(guild.totalMemberCount or guild.memberCount or "?") }
+    local ok, err = pcall(function() return ch:send({ content = mention, embed = e }) end)
+    if not ok then print("[BŁĄD] powitanie: " .. tostring(err)) end
+  end
+
+  local created = discordia.Date.fromSnowflake(member.id):toISO("T", "Z"):sub(1, 10)
+  logMod(guild, embed("📥 Dołączył", member.tag .. " (`" .. member.id .. "`)\nKonto utworzone: " .. created, 0x2ECC71))
+end)
+
+-- Pożegnanie na kanale "powitalnia" + log
+client:on("memberLeave", function(member)
+  local guild = member.guild
+  local tag = member.tag or "?"
+
+  -- Przy kicku/banie z bota nie wysyłamy publicznego pożegnania
+  if not wasRecent("leave", guild.id, member.id) then
+    local ch = setup.getChannel(guild, "welcome")
     if ch then
-      local desc = "Witaj " .. member.user.mentionString .. " na serwerze **" .. guild.name .. "**! 🐧\n"
-        .. config.distro.tagline
-      if config.channels.rules then
-        desc = desc .. "\n\nPrzeczytaj regulamin: <#" .. config.channels.rules .. ">"
-      end
-      desc = desc .. "\nPotrzebujesz pomocy? Wpisz `" .. prefix .. "faq`."
-      local e = embed("Nowy członek!", desc)
-      e.thumbnail = { url = member.user:getAvatarURL() }
-      ch:send({ embed = e })
+      local e = embed("😢 Do zobaczenia / Goodbye",
+        "🇵🇱 **" .. tag .. "** opuścił(a) serwer. Do zobaczenia!\n"
+        .. "🇬🇧 **" .. tag .. "** has left the server. See you!", 0x95A5A6)
+      local ok, err = pcall(function() return ch:send({ embed = e }) end)
+      if not ok then print("[BŁĄD] pożegnanie: " .. tostring(err)) end
     end
   end
 
-  logToChannel(guild, embed("📥 Dołączył", member.tag .. " (`" .. member.id .. "`)", 0x2ECC71))
+  logMod(guild, embed("📤 Opuścił serwer", tag .. " (`" .. member.id .. "`)", 0x95A5A6))
 end)
 
-client:on("memberLeave", function(member)
-  logToChannel(member.guild, embed("📤 Opuścił serwer", member.tag .. " (`" .. member.id .. "`)", 0x95A5A6))
+-- Bany/unbany wykonane poza botem (np. z panelu Discorda)
+client:on("userBan", function(user, guild)
+  if wasRecent("ban", guild.id, user.id) then return end
+  logMod(guild, embed("🔨 Ban (poza botem)", user.tag .. " (`" .. user.id .. "`)", 0xE74C3C))
+end)
+
+client:on("userUnban", function(user, guild)
+  if wasRecent("unban", guild.id, user.id) then return end
+  logMod(guild, embed("♻️ Unban (poza botem)", user.tag .. " (`" .. user.id .. "`)", 0x2ECC71))
+end)
+
+---------------------------------------------------------------------------
+-- 6. Weryfikacja – reakcja pod wiadomością na kanale "weryfikacja"
+---------------------------------------------------------------------------
+local seenReactions = {}
+
+local function stripVS(s) return (tostring(s):gsub("\239\184\143", "")) end
+
+local function handleVerifyReaction(channel, messageId, hash, userId)
+  if not config.verification.enabled then return end
+  if not client.user or userId == client.user.id then return end
+  if not channel or not channel.guild then return end
+  local guild = channel.guild
+
+  if messageId ~= setup.verifyMessageId(guild) then return end
+  if stripVS(hash) ~= stripVS(config.verification.emoji) then return end
+
+  -- Discordia potrafi wywołać kilka zdarzeń reakcji naraz – zabezpieczenie przed duplikatami
+  local key = messageId .. ":" .. userId
+  local now = os.time()
+  if seenReactions[key] and now - seenReactions[key] < 5 then return end
+  seenReactions[key] = now
+
+  local member = guild:getMember(userId)
+  if not member or member.user.bot then return end
+
+  local role = setup.getVerifiedRole(guild)
+  if not role then
+    logMod(guild, embed("⚠️ Weryfikacja nie działa",
+      "Brak roli **" .. config.verification.roleName .. "**. Użyj `" .. prefix .. "setup`.", 0xE74C3C))
+    return
+  end
+
+  if not member:hasRole(role.id) then
+    local ok, err = member:addRole(role.id)
+    if ok then
+      logMod(guild, embed("✅ Zweryfikowano", member.tag .. " (`" .. member.id .. "`)", 0x2ECC71))
+      dm(member.user, "✅ Zweryfikowano na serwerze / Verified on **" .. guild.name .. "**. Witaj! / Welcome!")
+    else
+      logMod(guild, embed("⚠️ Weryfikacja nieudana",
+        member.tag .. ": " .. tostring(err) .. "\nRola bota musi być wyżej niż rola **" .. role.name .. "**.", 0xE74C3C))
+    end
+  end
+
+  -- Sprzątanie: usuń reakcję użytkownika, żeby licznik pod wiadomością był czysty
+  pcall(function()
+    local m = channel:getMessage(messageId)
+    if m then m:removeReaction(config.verification.emoji, userId) end
+  end)
+end
+
+-- Zależnie od wersji Discordii emitowane są różne zdarzenia – obsługujemy wszystkie.
+client:on("reactionAddAny", function(channel, messageId, hash, userId)
+  handleVerifyReaction(channel, messageId, hash, userId)
+end)
+client:on("reactionAddUncached", function(channel, messageId, hash, userId)
+  handleVerifyReaction(channel, messageId, hash, userId)
+end)
+client:on("reactionAdd", function(reaction, userId)
+  local msg = reaction.message
+  handleVerifyReaction(msg.channel, msg.id, reaction.emojiId or reaction.emojiName, userId)
 end)
 
 client:run("Bot " .. token)
